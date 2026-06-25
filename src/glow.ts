@@ -1,0 +1,16 @@
+import { Texture } from 'pixi.js';
+
+// A soft white radial-gradient sprite. We tint it per flavor and draw it with
+// additive blending under each bubble to get the neon glow without filters.
+export function makeGlowTexture(size = 128): Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return Texture.from(c);
+}
