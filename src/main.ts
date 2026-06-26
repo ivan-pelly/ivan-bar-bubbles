@@ -1,6 +1,7 @@
 import { Application } from 'pixi.js';
 import { Game } from './Game';
 import { Hud } from './hud';
+import { audio } from './audio';
 
 async function boot(): Promise<void> {
   const stageEl = document.getElementById('stage')!;
@@ -19,8 +20,20 @@ async function boot(): Promise<void> {
   const hud = new Hud();
   const game = new Game(app, hud);
 
+  // dev-only handle for tuning/inspection in the console (stripped from prod)
+  if (import.meta.env.DEV) (window as { game?: Game }).game = game;
+
+  const muteBtn = document.getElementById('mute-btn')!;
+  const syncMute = () => (muteBtn.innerHTML = audio.isMuted ? '&#128263;' : '&#128266;');
+  syncMute();
+  muteBtn.addEventListener('click', () => {
+    audio.resume();
+    audio.toggleMuted();
+    syncMute();
+  });
+
   const start = () => {
-    if (app.screen.width > 0 && app.screen.height > 0) game.startLevel(1);
+    if (app.screen.width > 0 && app.screen.height > 0) game.showStart();
     else requestAnimationFrame(start);
   };
   start();

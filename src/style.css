@@ -194,6 +194,74 @@ body {
   display: inline-block;
 }
 
+.mute {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 5;
+  margin: 0;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  font-size: 17px;
+  line-height: 1;
+  background: rgba(13, 10, 22, 0.55);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--text);
+}
+
+.stars {
+  font-size: 22px;
+  color: var(--gold);
+  letter-spacing: 4px;
+  margin: 2px 0 10px;
+}
+
+.ledger {
+  display: inline-block;
+  text-align: left;
+  margin: 0 auto 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ledger div {
+  display: flex;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 2px 0;
+}
+
+.ledger div span:last-child {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.teaser {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+
+.score-final {
+  font-size: 40px;
+  font-weight: 700;
+  color: #fff;
+  margin: 8px 0 0;
+}
+
+.btn-row {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.btn-row button {
+  margin-top: 0;
+}
+
 button {
   margin-top: 14px;
   background: var(--cherry);
@@ -204,6 +272,11 @@ button {
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
+}
+
+#share-btn {
+  background: var(--gold);
+  color: #2c2410;
 }
 
 button:active {

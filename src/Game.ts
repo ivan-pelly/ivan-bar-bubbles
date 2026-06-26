@@ -4,6 +4,7 @@ import { SpatialGrid } from './grid';
 import { makeGlowTexture } from './glow';
 import { drawIngredient } from './ingredients';
 import { FLAVORS, type Flavor, type FlavorKey, type LevelConfig, TUNING, makeLevel, pickFlavor, flavorByKey } from './config';
+import { audio } from './audio';
 import type { Hud } from './hud';
 
 interface Token {
@@ -46,9 +47,14 @@ export class Game {
 
   private level!: LevelConfig;
   private score = 0;
+  private levelStartScore = 0; // score when the current level began (for round tally)
   private popped = 0;
   private magicUsed = 0;
   private magicActive = false;
+
+  // rising-pitch pop chain
+  private combo = 0;
+  private lastPopAt = 0;
 
   // derived per-level sizes (depend on play-area dimensions)
   private maxGrownR = 20;
@@ -56,7 +62,9 @@ export class Game {
   private magicMaxR = 60;
 
   private collected = new Set<FlavorKey>();
-  private running = false;
+  // start = attract/title (bubbles drift, no interaction); play = live;
+  // paused = a modal is up (board frozen); over = game over.
+  private mode: 'start' | 'play' | 'paused' | 'over' = 'start';
 
   constructor(app: Application, hud: Hud) {
     this.app = app;
@@ -76,13 +84,49 @@ export class Game {
     return this.app.screen.height;
   }
 
+  // Title / attract screen: set up level 1 so its bubbles drift behind the card,
+  // but stay out of 'play' until the player hits start.
+  showStart(): void {
+    this.score = 0;
+    this.collected.clear();
+    this.setupLevel(1);
+    this.mode = 'start';
+    this.updateHud();
+    this.hud.showStart(() => this.beginFromStart());
+  }
+
+  private beginFromStart(): void {
+    audio.resume();
+    audio.startAmbient();
+    this.mode = 'play';
+    this.hud.showBanner(`level 1 · ${flavorByKey(this.level.featureFlavor).name}`, 1600);
+  }
+
+  // Fresh run after a game over (straight into play, no title).
+  private restart(): void {
+    audio.resume();
+    audio.startAmbient();
+    this.score = 0;
+    this.collected.clear();
+    this.startLevel(1);
+  }
+
   startLevel(n: number): void {
+    this.setupLevel(n);
+    this.mode = 'play';
+    this.updateHud();
+    this.hud.showBanner(`level ${n} · ${flavorByKey(this.level.featureFlavor).name}`, 1600);
+  }
+
+  // Spawn + size a level without changing mode (used by both play and attract).
+  private setupLevel(n: number): void {
     for (const b of this.bubbles) b.destroy();
     this.bubbles = [];
     for (const t of this.tokens) t.container.destroy({ children: true });
     this.tokens = [];
 
     this.level = makeLevel(n);
+    this.levelStartScore = this.score;
     this.popped = 0;
     this.magicUsed = 0;
     this.magicActive = false;
@@ -99,10 +143,6 @@ export class Game {
     this.magicMaxR = Math.min(mg * TUNING.magicMaxRadiusFactor, minDim * TUNING.magicMaxRadiusCap);
 
     for (let i = 0; i < this.level.bubbleCount; i++) this.spawnBubble();
-
-    this.running = true;
-    this.updateHud();
-    this.hud.showBanner(`level ${n} · ${flavorByKey(this.level.featureFlavor).name}`, 1600);
   }
 
   private spawnBubble(): void {
@@ -142,7 +182,7 @@ export class Game {
   }
 
   private onPointer(e: PointerEvent): void {
-    if (!this.running) return;
+    if (this.mode !== 'play') return;
     const rect = this.app.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -173,6 +213,7 @@ export class Game {
       this.world.addChild(m.container);
       this.magicActive = true;
       this.magicUsed++;
+      audio.magic();
       this.updateHud();
     }
   }
@@ -183,6 +224,7 @@ export class Game {
     this.tokens = this.tokens.filter((x) => x !== t);
     this.score += TUNING.tokenBonus;
     this.collected.add(t.flavor.key);
+    audio.collect();
     this.spawnFloater(`+${TUNING.tokenBonus}`, t.x, t.y, t.flavor.color);
 
     if (this.collected.size >= FLAVORS.length) {
@@ -194,8 +236,10 @@ export class Game {
   }
 
   private update(dt: number): void {
-    if (!this.running) return;
+    // Frozen while a modal is up or after game over.
+    if (this.mode === 'paused' || this.mode === 'over') return;
     dt = Math.min(dt, 0.05); // clamp huge frames (tab refocus etc.)
+    const playing = this.mode === 'play';
 
     const W = this.W;
     const H = this.H;
@@ -245,7 +289,13 @@ export class Game {
     this.updateParticles(dt);
     this.updateFloaters(dt);
 
-    if (this.running && this.popped >= this.level.quota) this.completeLevel();
+    if (playing) {
+      // The board has "settled" when no magic is active and nothing is still
+      // growing — i.e. no more pops can happen without spending more magic.
+      const stalled = !this.magicActive && !this.bubbles.some((b) => b.kind === 'regular' && b.state === 'tagged');
+      if (this.popped >= this.level.quota) this.completeLevel();
+      else if (this.magicUsed >= this.level.magicCap && stalled) this.gameOver();
+    }
   }
 
   private resolvePair(a: Bubble, b: Bubble): void {
@@ -320,6 +370,7 @@ export class Game {
     const mult = TUNING.timingMultMax + (TUNING.timingMultMin - TUNING.timingMultMax) * frac;
     const locked = Math.round(target.flavor!.value * mult);
     target.tag(locked, this.maxGrownR);
+    if (src.kind === 'magic') audio.tag(); // soft tick on direct magic contact only
     this.spawnFloater(`+${locked}`, target.x, target.y - target.r - 8, target.flavor!.color);
   }
 
@@ -327,6 +378,11 @@ export class Game {
     if (b.kind !== 'regular') return;
     this.score += b.lockedPoints;
     this.popped++;
+    // chained pops within a short window climb in pitch
+    const now = performance.now() / 1000;
+    this.combo = now - this.lastPopAt < 0.8 ? this.combo + 1 : 0;
+    this.lastPopAt = now;
+    audio.pop(Math.min(this.combo, 12));
     this.spawnBurst(b.x, b.y, b.flavor!.color);
     if (Math.random() < b.flavor!.dropChance) this.spawnToken(b.flavor!, b.x, b.y);
     this.removeBubble(b);
@@ -424,12 +480,35 @@ export class Game {
   }
 
   private completeLevel(): void {
-    this.running = false;
+    this.mode = 'paused';
     const unused = Math.max(0, this.level.magicBudget - this.magicUsed);
     const bonus = unused * TUNING.efficiencyBonus;
+    const roundPoints = this.score - this.levelStartScore; // pops + tokens this level
+    const startTotal = this.score;
     this.score += bonus;
+    // stars from magic efficiency: at/under par = 3, one over = 2, else 1
+    const stars = this.magicUsed <= this.level.magicBudget ? 3 : this.magicUsed === this.level.magicBudget + 1 ? 2 : 1;
+    const next = makeLevel(this.level.level + 1);
+    audio.levelUp();
     this.updateHud();
-    this.hud.showLevelComplete(this.level.level, unused, bonus, () => this.startLevel(this.level.level + 1));
+    this.hud.showLevelComplete({
+      level: this.level.level,
+      stars,
+      roundPoints,
+      bonus,
+      startTotal,
+      total: this.score,
+      nextFlavor: flavorByKey(next.featureFlavor).name,
+      nextCount: next.bubbleCount,
+      onNext: () => this.startLevel(this.level.level + 1),
+    });
+  }
+
+  private gameOver(): void {
+    this.mode = 'over';
+    audio.gameOver();
+    this.updateHud();
+    this.hud.showGameOver(this.score, this.level.level, () => this.restart());
   }
 
   private updateHud(): void {
@@ -441,6 +520,7 @@ export class Game {
       quota: this.level.quota,
       magicUsed: this.magicUsed,
       magicBudget: this.level.magicBudget,
+      magicCap: this.level.magicCap,
       collected: this.collected,
     });
   }
